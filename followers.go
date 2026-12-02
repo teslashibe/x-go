@@ -21,8 +21,8 @@ func (c *Client) GetFollowersPage(ctx context.Context, userID string, count int,
 	}
 
 	vars := map[string]interface{}{
-		"userId":               userID,
-		"count":                count,
+		"userId":                 userID,
+		"count":                  count,
 		"includePromotedContent": false,
 	}
 	if cursor != "" {
@@ -54,8 +54,8 @@ func (c *Client) GetFollowingPage(ctx context.Context, userID string, count int,
 	}
 
 	vars := map[string]interface{}{
-		"userId":               userID,
-		"count":                count,
+		"userId":                 userID,
+		"count":                  count,
 		"includePromotedContent": false,
 	}
 	if cursor != "" {
