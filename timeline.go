@@ -15,11 +15,11 @@ func (c *Client) HomeTimelinePage(ctx context.Context, count int, cursor string)
 	}
 
 	vars := map[string]interface{}{
-		"count":                                  count,
-		"includePromotedContent":                 false,
-		"latestControlAvailable":                 true,
-		"requestContext":                         "launch",
-		"withCommunity":                          true,
+		"count":                  count,
+		"includePromotedContent": false,
+		"latestControlAvailable": true,
+		"requestContext":         "launch",
+		"withCommunity":          true,
 	}
 	if cursor != "" {
 		vars["cursor"] = cursor
@@ -47,11 +47,11 @@ func (c *Client) HomeLatestTimelinePage(ctx context.Context, count int, cursor s
 	}
 
 	vars := map[string]interface{}{
-		"count":                                  count,
-		"includePromotedContent":                 false,
-		"latestControlAvailable":                 true,
-		"requestContext":                         "launch",
-		"withCommunity":                          true,
+		"count":                  count,
+		"includePromotedContent": false,
+		"latestControlAvailable": true,
+		"requestContext":         "launch",
+		"withCommunity":          true,
 	}
 	if cursor != "" {
 		vars["cursor"] = cursor
