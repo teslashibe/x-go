@@ -70,6 +70,11 @@ func (s Session) NewClient(ctx context.Context, opts ...Option) (*Client, error)
 
 // validateSession calls the Viewer query to verify auth, then fetches the
 // full profile via UserByRestId to populate all fields.
+//
+// Only the Viewer's rest_id is read from the Viewer query; no other Viewer
+// field reaches Me. The profile is optional enrichment: Me keeps the Viewer's
+// ID whatever the lookup answers, and takes the profile's fields only when
+// the profile is the Viewer's own (see viewerProfile).
 func (c *Client) validateSession(ctx context.Context) error {
 	vars := map[string]interface{}{
 		"withCommunitiesMemberships": true,
@@ -119,20 +124,31 @@ func (c *Client) validateSession(ctx context.Context) error {
 		c.viewer = &User{ID: viewerID}
 		return nil
 	}
+	c.viewer = viewerProfile(profileRaw, viewerID)
+	return nil
+}
 
-	var profileData struct {
+// viewerProfile reads a UserByRestId data object as the Viewer's profile. It
+// uses the result only when its __typename is User and its rest_id is the
+// Viewer's; otherwise the Viewer keeps its ID alone. So a UserUnavailable
+// result (a suspended or restricted account answers HTTP 200 with one), an
+// empty or malformed result, or another account's profile never blanks the
+// Viewer's ID, and another account's ID or handle never reaches the Viewer.
+func viewerProfile(data json.RawMessage, viewerID string) *User {
+	var payload struct {
 		User struct {
 			Result userObj `json:"result"`
 		} `json:"user"`
 	}
-	if err := json.Unmarshal(profileRaw, &profileData); err != nil {
-		c.viewer = &User{ID: viewerID}
-		return nil
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return &User{ID: viewerID}
 	}
-
-	u := toUser(profileData.User.Result)
-	c.viewer = &u
-	return nil
+	result := payload.User.Result
+	if result.Typename != "User" || result.RestID == "" || result.RestID != viewerID {
+		return &User{ID: viewerID}
+	}
+	u := toUser(result)
+	return &u
 }
 
 // Regex patterns for extracting queryIDs from X's main.js bundle.
