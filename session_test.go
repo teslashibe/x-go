@@ -70,11 +70,13 @@ func wantViewerIDOnly(t *testing.T, me *User, viewerID string) {
 // An unavailable (suspended or restricted) account's profile lookup answers
 // HTTP 200 with a UserUnavailable result: no request error, and valid JSON.
 // Me still gives the Viewer's numeric ID; before x-go#51 it gave "" and a
-// nil error. The typename alone decides, even when the result carries fields.
+// nil error. An explicit __typename other than User decides, even when the
+// result carries the Viewer's rest_id and profile fields.
 func TestValidateSessionUnavailableProfileKeepsViewerID(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"suspended", `{"data":{"user":{"result":{"__typename":"UserUnavailable","reason":"Suspended","message":"User is suspended"}}}}`},
 		{"unavailable with fields", `{"data":{"user":{"result":{"__typename":"UserUnavailable","rest_id":"42","legacy":{"screen_name":"unavailable-handle","name":"Unavailable"}}}}}`},
+		{"other non-User typename", `{"data":{"user":{"result":{"__typename":"FixtureOtherUserState","rest_id":"42","legacy":{"screen_name":"other-state-handle"}}}}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,26 +86,37 @@ func TestValidateSessionUnavailableProfileKeepsViewerID(t *testing.T) {
 	}
 }
 
-// The Viewer's own profile (a User whose rest_id is the Viewer's) fills Me in
-// full. The profile is X's recorded UserByScreenName body, which has the
-// UserByRestId shape; Me must equal what GetProfile parses from it.
+// The Viewer's own profile (its rest_id is the Viewer's) fills Me in full.
 func TestValidateSessionOwnProfileFillsMe(t *testing.T) {
-	body := fixture(t, "user_by_screen_name.json")
-	want, err := ParseUserByScreenName(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want.ID == "" || want.ScreenName != fixtureScreenName || want.Name == "" || want.FollowersCount == 0 || want.CreatedAt.IsZero() {
-		t.Fatalf("fixture profile %+v is not a full profile", *want)
-	}
-	me := validateWithProfile(t, want.ID, profileBody(string(body)))
-	if !reflect.DeepEqual(me, want) {
-		t.Fatalf("Me = %+v, want the full profile %+v", *me, *want)
-	}
+	// X's recorded UserByScreenName body, a User with the UserByRestId shape:
+	// Me must equal what GetProfile parses from it.
+	t.Run("recorded User", func(t *testing.T) {
+		body := fixture(t, "user_by_screen_name.json")
+		want, err := ParseUserByScreenName(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.ID == "" || want.ScreenName != fixtureScreenName || want.Name == "" || want.FollowersCount == 0 || want.CreatedAt.IsZero() {
+			t.Fatalf("fixture profile %+v is not a full profile", *want)
+		}
+		me := validateWithProfile(t, want.ID, profileBody(string(body)))
+		if !reflect.DeepEqual(me, want) {
+			t.Fatalf("Me = %+v, want the full profile %+v", *me, *want)
+		}
+	})
+	// A result without __typename, as callers' fixtures write it, is the
+	// Viewer's own when its rest_id matches.
+	t.Run("no __typename", func(t *testing.T) {
+		me := validateWithProfile(t, "42", profileBody(`{"data":{"user":{"result":{"rest_id":"42","legacy":{"screen_name":"untyped-handle","name":"Untyped Name"}}}}}`))
+		want := User{ID: "42", ScreenName: "untyped-handle", Name: "Untyped Name"}
+		if !reflect.DeepEqual(*me, want) {
+			t.Fatalf("Me = %+v, want the profile %+v", *me, want)
+		}
+	})
 }
 
 // A missing profile leaves Me with the Viewer's ID only: the lookup fails,
-// its result is empty, or it isn't a User that decodes.
+// its result is empty or has no rest_id, or it doesn't decode.
 func TestValidateSessionMissingProfileKeepsViewerIDOnly(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -116,7 +129,7 @@ func TestValidateSessionMissingProfileKeepsViewerIDOnly(t *testing.T) {
 		{"no result", profileBody(`{"data":{"user":{}}}`)},
 		{"null result", profileBody(`{"data":{"user":{"result":null}}}`)},
 		{"empty result", profileBody(`{"data":{"user":{"result":{}}}}`)},
-		{"untyped result", profileBody(`{"data":{"user":{"result":{"rest_id":"42","legacy":{"screen_name":"untyped-handle"}}}}}`)},
+		{"untyped result without rest_id", profileBody(`{"data":{"user":{"result":{"legacy":{"screen_name":"untyped-handle"}}}}}`)},
 		{"malformed body", profileBody(`{"data":{"user":`)},
 		{"malformed result", profileBody(`{"data":{"user":{"result":"not a user"}}}`)},
 		{"malformed rest_id", profileBody(`{"data":{"user":{"result":{"__typename":"User","rest_id":42,"legacy":{"screen_name":"numeric-id-handle"}}}}}`)},
@@ -135,6 +148,7 @@ func TestValidateSessionOtherAccountProfileKeepsViewerIDOnly(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"other rest_id", `{"data":{"user":{"result":{"__typename":"User","rest_id":"99","core":{"screen_name":"other-account","name":"Other Account"},"legacy":{"screen_name":"other-account","followers_count":7}}}}}`},
 		{"blank rest_id", `{"data":{"user":{"result":{"__typename":"User","rest_id":"","core":{"screen_name":"other-account","name":"Other Account"}}}}}`},
+		{"untyped other rest_id", `{"data":{"user":{"result":{"rest_id":"99","legacy":{"screen_name":"other-account","name":"Other Account"}}}}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

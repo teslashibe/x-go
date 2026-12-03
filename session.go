@@ -129,11 +129,12 @@ func (c *Client) validateSession(ctx context.Context) error {
 }
 
 // viewerProfile reads a UserByRestId data object as the Viewer's profile. It
-// uses the result only when its __typename is User and its rest_id is the
-// Viewer's; otherwise the Viewer keeps its ID alone. So a UserUnavailable
-// result (a suspended or restricted account answers HTTP 200 with one), an
-// empty or malformed result, or another account's profile never blanks the
-// Viewer's ID, and another account's ID or handle never reaches the Viewer.
+// uses the result only when its rest_id is the Viewer's and its __typename,
+// when present, is User; otherwise the Viewer keeps its ID alone. So a
+// UserUnavailable result (a suspended or restricted account answers HTTP 200
+// with one), an empty or malformed result, or another account's profile never
+// blanks the Viewer's ID. The rest_id match is what keeps another account's
+// ID or handle from the Viewer, so a result without __typename is accepted.
 func viewerProfile(data json.RawMessage, viewerID string) *User {
 	var payload struct {
 		User struct {
@@ -144,7 +145,7 @@ func viewerProfile(data json.RawMessage, viewerID string) *User {
 		return &User{ID: viewerID}
 	}
 	result := payload.User.Result
-	if result.Typename != "User" || result.RestID == "" || result.RestID != viewerID {
+	if (result.Typename != "" && result.Typename != "User") || result.RestID == "" || result.RestID != viewerID {
 		return &User{ID: viewerID}
 	}
 	u := toUser(result)
