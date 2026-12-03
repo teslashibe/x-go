@@ -71,10 +71,12 @@ func (s Session) NewClient(ctx context.Context, opts ...Option) (*Client, error)
 // validateSession calls the Viewer query to verify auth, then fetches the
 // full profile via UserByRestId to populate all fields.
 //
-// Only the Viewer's rest_id is read from the Viewer query; no other Viewer
-// field reaches Me. The profile is optional enrichment: Me keeps the Viewer's
-// ID whatever the lookup answers, and takes the profile's fields only when
-// the profile is the Viewer's own (see viewerProfile).
+// The Viewer query's rest_id is the session's identity: without it, or when
+// it differs from the session's twid, validation fails and Me stays unset.
+// Me is the Viewer's own profile when UserByRestId answers it (see
+// viewerProfile); otherwise Me keeps the Viewer's ID with whatever fields the
+// Viewer query's own user result returned (see viewerOwn), such as its
+// screen name. Nothing else fills in a missing field.
 func (c *Client) validateSession(ctx context.Context) error {
 	vars := map[string]interface{}{
 		"withCommunitiesMemberships": true,
@@ -118,38 +120,63 @@ func (c *Client) validateSession(ctx context.Context) error {
 		"userId":                   viewerID,
 		"withSafetyModeUserFields": true,
 	}
+	viewer := viewerOwn(raw, viewerID)
 	profileRaw, err := c.graphqlGET(ctx, "UserByRestId", profileVars)
-	if err != nil {
-		// Auth is valid (Viewer succeeded); cache a minimal User.
-		c.viewer = &User{ID: viewerID}
-		return nil
+	if err == nil {
+		if profile, ok := viewerProfile(profileRaw, viewerID); ok {
+			viewer = profile
+		}
 	}
-	c.viewer = viewerProfile(profileRaw, viewerID)
+	// Auth is valid (Viewer succeeded) whatever the profile lookup answered.
+	c.viewer = viewer
 	return nil
 }
 
+// viewerOwn reads a Viewer data object's own user result: the authenticated
+// account, so the fields it returns are the Viewer's. They are kept only when
+// the result's rest_id is viewerID; a result whose other fields don't decode
+// leaves the Viewer its ID alone, as the session is valid without them.
+func viewerOwn(data json.RawMessage, viewerID string) *User {
+	var payload struct {
+		Viewer struct {
+			UserResults struct {
+				Result userObj `json:"result"`
+			} `json:"user_results"`
+		} `json:"viewer"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return &User{ID: viewerID}
+	}
+	result := payload.Viewer.UserResults.Result
+	if result.RestID == "" || result.RestID != viewerID {
+		return &User{ID: viewerID}
+	}
+	u := toUser(result)
+	return &u
+}
+
 // viewerProfile reads a UserByRestId data object as the Viewer's profile. It
-// uses the result only when its rest_id is the Viewer's and its __typename,
-// when present, is User; otherwise the Viewer keeps its ID alone. So a
-// UserUnavailable result (a suspended or restricted account answers HTTP 200
-// with one), an empty or malformed result, or another account's profile never
-// blanks the Viewer's ID. The rest_id match is what keeps another account's
-// ID or handle from the Viewer, so a result without __typename is accepted.
-func viewerProfile(data json.RawMessage, viewerID string) *User {
+// reports false unless the result's rest_id is the Viewer's and its
+// __typename, when present, is User. So a UserUnavailable result (a suspended
+// or restricted account answers HTTP 200 with one), an empty or malformed
+// result, or another account's profile never replaces the Viewer's ID. The
+// rest_id match is what keeps another account's ID or handle from the
+// Viewer, so a result without __typename is accepted.
+func viewerProfile(data json.RawMessage, viewerID string) (*User, bool) {
 	var payload struct {
 		User struct {
 			Result userObj `json:"result"`
 		} `json:"user"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return &User{ID: viewerID}
+		return nil, false
 	}
 	result := payload.User.Result
 	if (result.Typename != "" && result.Typename != "User") || result.RestID == "" || result.RestID != viewerID {
-		return &User{ID: viewerID}
+		return nil, false
 	}
 	u := toUser(result)
-	return &u
+	return &u, true
 }
 
 // Regex patterns for extracting queryIDs from X's main.js bundle.
